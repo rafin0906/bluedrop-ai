@@ -209,7 +209,7 @@ export default function App() {
               style={styles.input}
             />
             <Text style={styles.muted}>
-              The Groq API key stays on your backend.
+              The DeepSeek API key stays on your backend.
             </Text>
             <Text style={[styles.heading, styles.sectionGap]}>
               2. Choose your paired PC
@@ -275,7 +275,7 @@ export default function App() {
             </Text>
           </View>
           <Text style={styles.footer}>
-            PC • Bluetooth • Phone • Your backend • Groq
+            PC • Bluetooth • Phone • Your backend • DeepSeek
           </Text>
         </ScrollView>
       </SafeAreaView>

@@ -72,18 +72,29 @@ def enableProguardInReleaseBuilds = false
  */
 def jscFlavor = 'io.github.react-native-community:jsc-android:2026004.+'
 
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withReader('UTF-8') { reader -> localProps.load(reader) }
+}
+def defaultBridgeToken = localProps.getProperty('bluedrop.defaultBridgeToken', '').replace('\\', '\\\\').replace('"', '\\"')
+
 android {
     ndkVersion rootProject.ext.ndkVersion
     buildToolsVersion rootProject.ext.buildToolsVersion
     compileSdk rootProject.ext.compileSdkVersion
 
     namespace "com.bluedrop"
+    buildFeatures {
+        buildConfig true
+    }
     defaultConfig {
         applicationId "com.bluedrop.ai"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 2
         versionName "2.0"
+        buildConfigField "String", "DEFAULT_BRIDGE_TOKEN", "\"${defaultBridgeToken}\""
     }
     signingConfigs {
         debug {

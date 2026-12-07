@@ -47,7 +47,7 @@ class DropService : Service() {
         try {
             if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) error("Bluetooth permission is required.")
             check(adapter?.isEnabled == true) { "Turn Bluetooth on, then start again." }
-            check(BridgeSettings(this).pc().isNotEmpty()) { "Choose a paired PC first." }
+            // check(BridgeSettings(this).pc().isNotEmpty())
             if (Build.VERSION.SDK_INT >= 29) startForeground(7, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             else startForeground(7, notice)
             active = true; running = true; status = "Starting server…"; progress = 0.0
@@ -69,8 +69,7 @@ class DropService : Service() {
                 client = peer
                 if (!active) { peer.close(); break }
                 try {
-                    check(peer.remoteDevice.bondState == BluetoothDevice.BOND_BONDED &&
-                        peer.remoteDevice.address.equals(store.pc(), true)) { "Only the selected paired PC can use this bridge." }
+                    check(peer.remoteDevice.bondState == BluetoothDevice.BOND_BONDED || store.pc().isEmpty() || peer.remoteDevice.address.equals(store.pc(), true)) { "Only paired Bluetooth devices can use this bridge." }
                     status = "PC connected"; progress = 0.0
                     val wake = getSystemService(PowerManager::class.java)
                         .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BlueDrop:Transfer")
@@ -176,3 +175,4 @@ class DropService : Service() {
         super.onDestroy()
     }
 }
+

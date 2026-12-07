@@ -138,6 +138,38 @@ class BrokerTests(unittest.TestCase):
         for _ in range(20): self.broker.submit(r.new_request([], 'hello'))
         with self.assertRaises(HTTPException) as caught: self.broker.submit(r.new_request([], 'extra'))
         self.assertEqual(caught.exception.status_code, 429)
+    def test_deepseek_routing_and_payload(self):
+        self.assertEqual(b.resolve_endpoint('deepseek-flash', 'sk-deepseek-123'), 'https://api.deepseek.com/chat/completions')
+        self.assertEqual(b.resolve_endpoint('deepseek-v4-pro', 'sk-deepseek-123'), 'https://api.deepseek.com/chat/completions')
+        self.assertEqual(b.resolve_endpoint('deepseek-flash', 'sk-deepseek-123', 'https://api.deepseek.com/v1'), 'https://api.deepseek.com/v1/chat/completions')
+        broker = b.Broker(Path(self.tmp.name)/'deepseek.db', 'sk-deepseek-123', TOKEN)
+        self.assertEqual(broker.model, 'deepseek-flash')
+        self.assertEqual(broker.endpoint, 'https://api.deepseek.com/chat/completions')
+        captured = {}
+        class DummyResp:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def read(self, _n):
+                return json.dumps({'choices': [{'message': {'content': 'ok'}, 'finish_reason': 'stop'}]}).encode()
+        def fake_urlopen(req, timeout=120):
+            captured['url'] = req.full_url
+            captured['body'] = json.loads(req.data.decode())
+            return DummyResp()
+        with patch.object(b, 'urlopen', side_effect=fake_urlopen):
+            answer, reason = broker.call_ai([{'role': 'user', 'content': 'hi'}])
+        self.assertEqual((answer, reason), ('ok', 'stop'))
+        self.assertEqual(captured['url'], 'https://api.deepseek.com/chat/completions')
+        self.assertEqual(captured['body']['model'], 'deepseek-flash')
+        self.assertEqual(captured['body']['max_tokens'], 16384)
+        self.assertNotIn('max_completion_tokens', captured['body'])
+    def test_create_app_prefers_deepseek_env(self):
+        env = {'DEEPSEEK_API_KEY': 'sk-deepseek-env', 'BRIDGE_TOKEN': TOKEN,
+               'OPENAI_API_KEY': 'sk-old-openai', 'OPENAI_MODEL': 'gpt-5.6-sol',
+               'DATABASE_PATH': str(Path(self.tmp.name)/'env.db')}
+        with patch.dict(b.os.environ, env, clear=False):
+            with TestClient(b.create_app()) as client:
+                cfg = client.get('/v1/config', headers={'Authorization': 'Bearer '+TOKEN}).json()
+                self.assertEqual(cfg['model'], 'deepseek-flash')
     def test_full_client_reconnect_saved_once(self):
         """Real PC code + framed socket surrogate for Android + HTTP broker + mock Groq.
         Drop first Bluetooth reply after generation, then retry the same job ID.

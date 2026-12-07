@@ -1,4 +1,4 @@
-"""Single-user Groq broker. Run one Uvicorn worker; persist /data on deployment."""
+"""Single-user DeepSeek AI broker. Run one Uvicorn worker; persist /data on deployment."""
 from __future__ import annotations
 import hashlib
 import hmac
@@ -21,21 +21,35 @@ MAX_BODY = 512 * 1024
 MAX_TEXT = 64 * 1024
 MAX_ANSWER = 200 * 1024
 
+DEFAULT_DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/chat/completions'
+DEFAULT_GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions'
+DEFAULT_OPENAI_ENDPOINT = 'https://api.openai.com/v1/chat/completions'
+
+
+def resolve_endpoint(model, key, endpoint=None):
+    if endpoint:
+        clean = endpoint.strip().rstrip('/')
+        return clean if clean.endswith('/chat/completions') else f'{clean}/chat/completions'
+    model_lower = model.lower()
+    if 'deepseek' in model_lower:
+        return DEFAULT_DEEPSEEK_ENDPOINT
+    if key.startswith('gsk_') or 'groq' in model_lower or 'oss-120b' in model_lower:
+        return DEFAULT_GROQ_ENDPOINT
+    if model_lower.startswith(('gpt-', 'o1', 'o3', 'o4')):
+        return DEFAULT_OPENAI_ENDPOINT
+    return DEFAULT_DEEPSEEK_ENDPOINT
+
+
 class Broker:
-    def __init__(self, db_path, key, token, model='gpt-5.6-sol', endpoint=None, provider=None):
+    def __init__(self, db_path, key, token, model='deepseek-flash', endpoint=None, provider=None):
         if len(token) < 32 or token.startswith('CHANGE_'):
             raise ValueError('Set BRIDGE_TOKEN to a random token of at least 32 characters')
         if not key or key.startswith('PASTE_'):
-            raise ValueError('Set OPENAI_API_KEY or GROQ_API_KEY in backend/.env')
+            raise ValueError('Set DEEPSEEK_API_KEY in backend/.env')
         self.path = str(db_path)
         Path(self.path).parent.mkdir(parents=True, exist_ok=True)
         self.key, self.token, self.model = key, token, model
-        if endpoint:
-            self.endpoint = endpoint
-        elif self.key.startswith('sk-') or 'gpt' in self.model.lower():
-            self.endpoint = 'https://api.openai.com/v1/chat/completions'
-        else:
-            self.endpoint = 'https://api.groq.com/openai/v1/chat/completions'
+        self.endpoint = resolve_endpoint(self.model, self.key, endpoint)
         self.provider = provider or self.call_ai
         self.stop = threading.Event()
         with self.db() as db:
@@ -104,8 +118,14 @@ class Broker:
         return self.public(row)
 
     def call_ai(self, messages):
-        body = json.dumps({'model': self.model, 'messages': messages,
-                           'max_completion_tokens': 8192, 'stream': False}).encode()
+        payload = {'model': self.model, 'messages': messages, 'stream': False}
+        if 'api.openai.com' in self.endpoint:
+            payload['max_completion_tokens'] = 8192
+        elif 'api.deepseek.com' in self.endpoint:
+            payload['max_tokens'] = 16384
+        else:
+            payload['max_tokens'] = 8192
+        body = json.dumps(payload).encode()
         req = Request(self.endpoint, body,
                       {'Authorization': f'Bearer {self.key}', 'Content-Type': 'application/json',
                        'User-Agent': 'BlueDropAI/2.0'}, method='POST')
@@ -156,9 +176,18 @@ class Broker:
 def create_app(broker=None):
     @asynccontextmanager
     async def lifespan(app):
-        key = os.getenv('OPENAI_API_KEY') or os.getenv('GROQ_API_KEY', '')
-        model = os.getenv('OPENAI_MODEL') or os.getenv('GROQ_MODEL', 'gpt-5.6-sol')
-        endpoint = os.getenv('OPENAI_BASE_URL') or os.getenv('AI_ENDPOINT')
+        if os.getenv('DEEPSEEK_API_KEY'):
+            key = os.getenv('DEEPSEEK_API_KEY', '')
+            model = os.getenv('DEEPSEEK_MODEL') or 'deepseek-flash'
+            endpoint = os.getenv('DEEPSEEK_BASE_URL') or os.getenv('AI_ENDPOINT')
+        elif os.getenv('GROQ_API_KEY'):
+            key = os.getenv('GROQ_API_KEY', '')
+            model = os.getenv('GROQ_MODEL') or 'openai/gpt-oss-120b'
+            endpoint = os.getenv('AI_ENDPOINT')
+        else:
+            key = os.getenv('OPENAI_API_KEY', '')
+            model = os.getenv('OPENAI_MODEL') or 'gpt-4o-mini'
+            endpoint = os.getenv('OPENAI_BASE_URL') or os.getenv('AI_ENDPOINT')
         app.state.broker = broker or Broker(
             os.getenv('DATABASE_PATH', './data/jobs.sqlite3'),
             key,
